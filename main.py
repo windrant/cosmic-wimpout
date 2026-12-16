@@ -120,6 +120,7 @@ class App:
         self.banner = None  # (text, color, start time)
         self.next_firework = 0
         self.computer_moves_at = 0
+        self.confirming_quit = False  # asking "Are you sure?"
 
     # Remembering settings
 
@@ -355,6 +356,27 @@ class App:
 
     def new_game(self):
         self.game = None
+        self.confirming_quit = False
+
+    def ask_to_quit(self):
+        self.confirming_quit = True
+
+    def keep_playing(self):
+        self.confirming_quit = False
+        self.wait_for_computer()
+
+    def draw_quit_question(self):
+        self.buttons = []  # nothing behind the question can be pressed
+        self.panel((0, 0, WIDTH, HEIGHT), (5, 4, 16, 170))
+        box = pygame.Rect(0, 0, 500, 210)
+        box.center = WIDTH // 2, HEIGHT // 2
+        self.panel(box, (30, 24, 62, 255), GOLD)
+        self.text("Are you sure?", (box.centerx, box.y + 48), 44, GOLD, "center")
+        self.text("This game will be lost.", (box.centerx, box.y + 90), 26, anchor="center")
+        self.button("Yes, quit (Y)", (box.x + 30, box.y + 126, 210, 54), self.new_game,
+                    pygame.K_y)
+        self.button("Keep playing (N)", (box.right - 240, box.y + 126, 210, 54),
+                    self.keep_playing, pygame.K_n)
 
     # Making moves
 
@@ -443,7 +465,8 @@ class App:
             self.next_firework = now + 450
             spot = (random.randint(SIDEBAR + 60, WIDTH - 60), random.randint(60, 420))
             self.sparks.burst(spot, random.choice((GOLD, GOOD, TEXT, (170, 130, 255))), 36, 330)
-        if self.computer_turn and self.editing is None and now >= self.computer_moves_at:
+        paused = self.editing is not None or self.confirming_quit
+        if self.computer_turn and not paused and now >= self.computer_moves_at:
             self.act(lambda: ai.take_action(game))
 
     def rolling_die(self, index):
@@ -495,13 +518,14 @@ class App:
             note = ("winner" if won else "out" if player.out else
                     "leader" if player is game.leader else
                     "" if player.on_board else "not on the board")
-            note = ", ".join(filter(None, (player.computer, note)))
             if editing:
                 note = "Enter saves, Esc cancels"
             elif hover:
                 note = "click to rename"
-            self.text(note, (card.x + 12, card.y + 38), 21, DIM)
-            bar = pygame.Rect(card.x + 12, card.bottom - 17, card.width - 24, 7)
+            kind = player.computer.title() if player.computer else "Human (allegedly)"
+            self.text(kind, (card.x + 12, card.y + 37), 20, DIM)
+            self.text(note, (card.x + 12, card.y + 51), 20, DIM)
+            bar = pygame.Rect(card.x + 12, card.bottom - 13, card.width - 24, 7)
             pygame.draw.rect(self.canvas, (60, 55, 95), bar, border_radius=4)
             filled = int(bar.width * min(1, score / game.rules.target))
             if filled >= 4:
@@ -613,11 +637,20 @@ class App:
         left = 780 if self.game else WIDTH - 180
         self.button(f"Sound {state} (M)", (left, 18, 160, 32), self.sounds.toggle_mute,
                     pygame.K_m)
+        # Once the game is over, the New game button goes to the menu instead
+        if self.game and (self.rolling or self.game.phase is not Phase.GAME_OVER):
+            self.button("Quit (Q)", (left, 58, 160, 32), self.ask_to_quit, pygame.K_q)
         self.sparks.draw(self.screen)
+        if self.confirming_quit:
+            self.draw_quit_question()
         pygame.display.flip()
 
     def handle(self, event):
         if self.editing is not None and self.edit(event):
+            return
+        if (self.confirming_quit and event.type == pygame.KEYDOWN
+                and event.key == pygame.K_ESCAPE):
+            self.keep_playing()
             return
         for rect, key, action in self.buttons:
             clicked = (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1

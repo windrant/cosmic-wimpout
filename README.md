@@ -7,7 +7,7 @@ Dice game for 2-7 human or computer players, in Python with pygame.
     .venv/bin/python main.py Alice     # names of human players, optional
 
 Keys: Space rolls, B banks, N continues, 1-9 pick from a list of choices,
-M turns the sound on or off. Click a human player's name to change it, on the
+M turns the sound on or off, Q quits to the menu. Click a human player's name to change it, on the
 setup screen or during a game.
 
 Names and settings are remembered in `~/.config/cosmic-wimpout/settings.json`.

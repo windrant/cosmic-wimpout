@@ -99,6 +99,54 @@ class RenameTests(unittest.TestCase):
         self.assertLess(len(self.app.fit_name("W" * 13)), 13)
 
 
+class QuitTests(unittest.TestCase):
+    def setUp(self):
+        self.app = App(["Alice"])
+        self.app.start()
+        self.app.draw()
+        self.game = self.app.game
+
+    def key(self, key):
+        self.app.handle(pygame.event.Event(pygame.KEYDOWN, key=key))
+        self.app.draw()
+
+    def test_yes_returns_to_the_menu(self):
+        self.key(pygame.K_q)
+        self.assertIs(self.app.game, self.game)  # only asks at first
+        self.key(pygame.K_y)
+        self.assertIsNone(self.app.game)
+        self.key(pygame.K_SPACE)  # and a new game can be started
+        self.assertIsNotNone(self.app.game)
+        self.assertFalse(self.app.confirming_quit)
+
+    def test_no_carries_on(self):
+        for answer in (pygame.K_n, pygame.K_ESCAPE):
+            self.key(pygame.K_q)
+            self.key(pygame.K_SPACE)  # can't roll behind the question
+            self.assertEqual(self.game.roll_count, 0)
+            self.key(answer)
+            self.assertIs(self.app.game, self.game)
+            self.assertFalse(self.app.confirming_quit)
+        self.key(pygame.K_SPACE)
+        self.assertEqual(self.game.roll_count, 1)
+
+    def test_can_quit_while_the_dice_tumble(self):
+        self.key(pygame.K_SPACE)
+        self.assertTrue(self.app.rolling)
+        self.key(pygame.K_q)
+        self.key(pygame.K_y)
+        self.app.update()
+        self.assertIsNone(self.app.game)
+
+    def test_computers_wait_for_the_answer(self):
+        self.game.current = 1
+        self.app.draw()
+        self.key(pygame.K_q)
+        self.app.computer_moves_at = 0
+        self.app.update()
+        self.assertEqual(self.game.roll_count, 0)
+
+
 class ComputerNameTests(unittest.TestCase):
     def test_names_are_random_and_never_repeated(self):
         app = App(["alex", "Maya"])  # names on the computers' list, whatever the case
