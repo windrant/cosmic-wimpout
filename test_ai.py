@@ -87,7 +87,7 @@ class FullGameTests(unittest.TestCase):
             rules = Rules(last_lick=bool(n & 2), freight_trains=bool(n & 4),
                           sun_freight_trains=bool(n & 8), opening_minimum=35 * bool(n & 16),
                           keep_what_you_want=bool(n & 32), keep_rolling=bool(n & 64),
-                          seeding_turn=bool(n & 128))
+                          seeding_turn=bool(n & 128), sampler=bool(n & 256))
             game = Game(["A", "B"], rules)
             computer = game.players[n & 1]  # alternate who goes first
             for _ in range(20000):

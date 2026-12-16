@@ -67,6 +67,16 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(self.points([T] * 4 + [SUN], rules=Rules(sun_freight_trains=True)), [300])
 
 
+    def test_sampler(self):
+        rules = Rules(sampler=True)
+        self.assertEqual(self.points([W, T, L, F, X], rules=rules), [25])
+        self.assertEqual(self.points([W, F, L, S, SUN], rules=rules), [25])
+        self.assertEqual(self.points([W, T, L, F, X]), [15])  # off by default
+        self.assertEqual(self.points([W, W, L, F, X], rules=rules), [15])
+        self.assertEqual(self.points([W, F], rules=rules), [5])  # needs all five dice
+        self.assertIs(evaluate([W, T, L, F, X], clearing=W, rules=rules)[0], Result.REROLL)
+
+
 class TurnTests(unittest.TestCase):
     def test_example_1(self):
         g = make_game([L, L, L, F, L], [L], [X], [W, W, T, T, S])
@@ -170,6 +180,11 @@ class HouseRuleTests(unittest.TestCase):
         g.choose([p.label for p in g.plays].index("Keep 10"))
         self.assertEqual((g.turn_points, g.dice_to_roll), (10, [0, 2, 3, 4]))
 
+    def test_sampler_forces_a_roll_of_all_five(self):
+        g = make_game([W, T, L, F, X], rules=Rules(sampler=True, opening_minimum=0))
+        g.roll()
+        self.assertEqual((g.turn_points, g.can_bank, len(g.dice_to_roll)), (25, False, 5))
+
     def test_cannot_bank_a_tie(self):
         g = make_game([F, X, W, T, S], [X, W, T], rules=Rules(keep_rolling=True))
         for p, score in zip(g.players, (100, 115)):
@@ -234,7 +249,7 @@ class SimulationTests(unittest.TestCase):
                           sun_freight_trains=rng.random() < .5,
                           keep_what_you_want=rng.random() < .5,
                           keep_rolling=rng.random() < .5, seeding_turn=rng.random() < .5,
-                          opening_minimum=rng.choice((0, 35)))
+                          opening_minimum=rng.choice((0, 35)), sampler=rng.random() < .5)
             g = Game([str(i) for i in range(rng.randint(2, 7))], rules)
             for _ in range(50000):
                 if g.phase is Phase.GAME_OVER:

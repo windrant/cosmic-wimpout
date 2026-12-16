@@ -29,7 +29,8 @@ def _loose_after(roll_size, has_black, used):
 
 
 @lru_cache(maxsize=None)
-def _outcomes(loose, clearing, freight_trains, sun_freight_trains, keep_what_you_want=False):
+def _outcomes(loose, clearing, freight_trains, sun_freight_trains, keep_what_you_want=False,
+              sampler=False):
     """Every result of rolling `loose`, as {options: probability}.
 
     Each option is (points, loose dice after, flash, all five scored); no
@@ -37,7 +38,7 @@ def _outcomes(loose, clearing, freight_trains, sun_freight_trains, keep_what_you
     drop out of the odds.
     """
     rules = Rules(freight_trains=freight_trains, sun_freight_trains=sun_freight_trains,
-                  keep_what_you_want=keep_what_you_want)
+                  keep_what_you_want=keep_what_you_want, sampler=sampler)
     whites, black = loose
     counts = Counter()
     for roll in product(*[WHITE_FACES] * whites, *[BLACK_FACES] * black):
@@ -86,7 +87,8 @@ def _points_needed(game):
 def _variant(game):
     """The rules that change the odds."""
     rules = game.rules
-    return rules.freight_trains, rules.sun_freight_trains, rules.keep_what_you_want
+    return (rules.freight_trains, rules.sun_freight_trains, rules.keep_what_you_want,
+            rules.sampler)
 
 
 def _loose(game):

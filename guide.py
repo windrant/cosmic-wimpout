@@ -98,10 +98,15 @@ PAGES = [
              lambda rules: not rules.freight_trains),
         Item("Sun completes Freight Trains", "Four of a kind and the Sun make a Freight Train.",
              lambda rules: rules.sun_freight_trains),
+    ]),
+    ("More house rules", [
         Item("Keep only the dice you want", "Choose which 5s and 10s to set aside, as long as you "
              "keep at least one scoring die. Flashes must still be kept.",
              lambda rules: rules.keep_what_you_want),
         Item("No tied scores", "You can't bank if it would tie you with another player.",
              lambda rules: rules.keep_rolling),
+        Item("Cosmic Sampler", "Five dice that are all different score 25 points, like a large "
+             "straight in Yahtzee. All five have scored, so you have to roll again. From the "
+             "electronic version for the Palm.", lambda rules: rules.sampler),
     ]),
 ]

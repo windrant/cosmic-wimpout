@@ -362,7 +362,7 @@ class App:
             ("Points to win", rules.target, cycle_target),
             ("Ending", "Last Lick" if rules.last_lick else "End Game", toggle("last_lick")),
         ]
-        # Section 7 of the rulebook. The last item says if a house rule is in use.
+        # Section 7 of the rulebook, plus the Sampler. The last item says if a house rule is in use.
         house_rows = [
             ("To get on the board", opening(), cycle_opening,
              rules.seeding_turn or not rules.opening_minimum),
@@ -374,6 +374,8 @@ class App:
              toggle("keep_what_you_want"), rules.keep_what_you_want),
             ("No tied scores (keep rolling)", on_off(rules.keep_rolling), toggle("keep_rolling"),
              rules.keep_rolling),
+            ("Cosmic Sampler", on_off(rules.sampler), toggle("sampler"),
+             rules.sampler),
         ]
         self.panel((280, 188, 560, 218))
         self.text("Players", (300, 214), anchor="midleft")
@@ -388,11 +390,11 @@ class App:
         self.panel((280, 412, 560, 222), outline=HOUSE)
         self.text("COMMON HOUSE RULES", (300, 429), 22, HOUSE_TEXT, "midleft")
         for i, (label, value, action, house) in enumerate(house_rows):
-            y = 444 + i * 37
-            self.text(label, (300, y + 15), anchor="midleft")
+            y = 443 + i * 31
+            self.text(label, (300, y + 14), anchor="midleft")
             tag, color = ("house rule", HOUSE_TEXT) if house else ("default", DIM)
-            self.text(tag, (640, y + 15), 20, color, "midright")
-            self.button(value, (650, y, 160, 30), action,
+            self.text(tag, (640, y + 14), 20, color, "midright")
+            self.button(value, (650, y, 160, 27), action,
                         colors=(HOUSE, HOUSE_HOVER) if house else (BUTTON, BUTTON_HOVER))
         self.draw_names()
         self.button("How to play (H)", (856, 648, 248, 52), self.open_help, pygame.K_h)
@@ -562,7 +564,7 @@ class App:
             text, color, effect = "Matched the flash!", TEXT, "reroll"
         elif play:
             effect = ("flash" if play.flash else
-                      "freight" if play.label.startswith("Freight") else "score")
+                      "freight" if play.label.startswith(("Freight", "Sampler")) else "score")
             big = effect != "score"
             text = f"{play.label}! +{play.points}" if big else f"+{play.points}"
             color = GOLD if big else GOOD

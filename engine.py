@@ -35,6 +35,7 @@ WHITE_FACES = (Face.SWIRL, Face.TRIANGLE, Face.LIGHTNING, Face.FIVE, Face.STAR, 
 BLACK_FACES = tuple(Face.SUN if f is Face.TRIANGLE else f for f in WHITE_FACES)
 NUM_DICE = 5
 BLACK_DIE = 4  # index of the black die
+SAMPLER_POINTS = 25
 MIN_PLAYERS, MAX_PLAYERS = 2, 7
 
 
@@ -48,6 +49,7 @@ class Rules:
     keep_what_you_want: bool = False  # house rule 7.1
     keep_rolling: bool = False  # house rule 7.5: no two players on the same score
     seeding_turn: bool = False  # house rule 7.6, replaces the opening minimum
+    sampler: bool = False  # not in the rulebook; from the Palm version of the game
 
 
 # --- Evaluating one roll ----------------------------------------------------
@@ -140,6 +142,10 @@ def evaluate(roll, clearing=None, rules=None):
 
     if clearing in counts:
         return Result.REROLL, []
+
+    # All five dice different. The Sun counts as a symbol of its own.
+    if rules.sampler and len(set(roll)) == NUM_DICE:
+        return Result.SCORE, [Play("Sampler", SAMPLER_POINTS, frozenset(range(NUM_DICE)))]
 
     flash_faces = [f for f, n in counts.items() if n + has_sun >= 3]
     if flash_faces:
