@@ -9,7 +9,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pygame
 
-from main import App
+from main import COMPUTER_NAMES, MAX_PLAYERS, App
 
 
 class RenameTests(unittest.TestCase):
@@ -44,7 +44,9 @@ class RenameTests(unittest.TestCase):
         self.assertFalse(self.app.sounds.muted)
         self.key(pygame.K_RETURN)
         self.key(pygame.K_SPACE)
-        self.assertEqual([p.name for p in self.app.game.players], ["Mo B", "Bob", "Computer 1"])
+        names = [p.name for p in self.app.game.players]
+        self.assertEqual(names[:2], ["Mo B", "Bob"])
+        self.assertIn(names[2], COMPUTER_NAMES)
 
     def test_clicking_start_saves_the_name(self):
         self.click((980, 255))
@@ -62,7 +64,7 @@ class RenameTests(unittest.TestCase):
         self.clear()
         self.type("Bea")
         self.key(pygame.K_RETURN)
-        self.assertEqual([p.name for p in game.players], ["Computer 1", "Bea", "Alice"])
+        self.assertEqual([p.name for p in game.players][1:], ["Bea", "Alice"])
         self.assertEqual(game.roll_count, 0)
         self.app.new_game()
         self.app.start()
@@ -95,6 +97,22 @@ class RenameTests(unittest.TestCase):
     def test_long_names_are_trimmed_to_fit(self):
         self.assertEqual(self.app.fit_name("i" * 50), "i" * 13)
         self.assertLess(len(self.app.fit_name("W" * 13)), 13)
+
+
+class ComputerNameTests(unittest.TestCase):
+    def test_names_are_random_and_never_repeated(self):
+        app = App(["alex", "Maya"])  # names on the computers' list, whatever the case
+        seen = set()
+        for humans in (0, 1, 2):
+            app.num_players, app.num_computers = MAX_PLAYERS, MAX_PLAYERS - humans
+            for _ in range(50):
+                app.start()
+                names = [p.name.casefold() for p in app.game.players]
+                self.assertEqual(len(set(names)), MAX_PLAYERS)
+                computers = {p.name for p in app.game.players if p.computer}
+                self.assertLessEqual(computers, set(COMPUTER_NAMES))
+                seen |= computers
+        self.assertEqual(seen, set(COMPUTER_NAMES))
 
 
 class SettingsTests(unittest.TestCase):

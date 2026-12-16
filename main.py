@@ -30,6 +30,8 @@ TABLE_Y, TRAY_Y = 206, 362  # centres of the loose dice and the dice set aside
 
 TARGETS = (300, 500, 1000)
 STYLES = ("mixed", *ai.PERSONALITIES)
+# Needs at least MAX_PLAYERS names, so there are always enough to go round
+COMPUTER_NAMES = ("Alex", "Jordan", "Mateo", "Sofia", "Maya", "Andre", "Nia", "Cameron")
 COMPUTER_DELAY = 1200  # milliseconds between computer moves, after any roll lands
 ROLL_TIME = 750  # milliseconds the dice tumble for
 BANNER_TIME = 1500
@@ -338,7 +340,9 @@ class App:
     def start(self):
         humans = self.num_players - self.num_computers
         names = self.names[:humans]
-        names += [f"Computer {i + 1}" for i in range(self.num_computers)]
+        taken = {name.casefold() for name in names}
+        free = [name for name in COMPUTER_NAMES if name.casefold() not in taken]
+        names += random.sample(free, self.num_computers)
         self.game = Game(names, self.rules)
         self.seats = {player: i for i, player in enumerate(self.game.players[:humans])}
         styles = [self.style]
