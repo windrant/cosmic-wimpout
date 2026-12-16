@@ -5,13 +5,16 @@ Usage: python main.py [names of human players...]
 
 import math
 import random
+import re
 import sys
+import webbrowser
 from dataclasses import asdict
 
 import pygame
 
 import ai
 import art
+import credits
 import guide
 import settings
 import sound
@@ -25,6 +28,7 @@ TEXT, DIM, GOLD = (240, 238, 250), (158, 154, 188), art.GOLD
 GOOD, BAD = (110, 225, 160), (255, 105, 115)
 BUTTON, BUTTON_HOVER, BUTTON_OFF = (92, 70, 190), (120, 96, 225), (48, 44, 76)
 HOUSE, HOUSE_HOVER, HOUSE_TEXT = (178, 84, 24), (208, 106, 40), (255, 165, 90)
+LINK = (140, 190, 255)
 GLASS = (12, 10, 30, 165)  # see-through panels
 
 DIE_SIZE, KEPT_SIZE, DIE_SPACING = 116, 92, 146
@@ -116,6 +120,7 @@ class App:
         self.sliders = []  # (area, track, low, high, change), also rebuilt
         self.dragging = None  # the slider being dragged
         self.help_page = None  # page number while How to Play is open
+        self.showing_credits = False
         self.reset_effects()
 
     def reset_effects(self):
@@ -397,6 +402,7 @@ class App:
             self.button(value, (650, y, 160, 27), action,
                         colors=(HOUSE, HOUSE_HOVER) if house else (BUTTON, BUTTON_HOVER))
         self.draw_names()
+        self.button("Credits (C)", (280, 648, 144, 52), self.open_credits, pygame.K_c)
         self.button("How to play (H)", (856, 648, 248, 52), self.open_help, pygame.K_h)
         self.button("Start (Space)", (WIDTH // 2 - 120, 648, 240, 52), self.start, pygame.K_SPACE)
 
@@ -497,6 +503,48 @@ class App:
                     pygame.K_RIGHT, self.help_page < last)
         self.text(f"{self.help_page + 1} of {last + 1}", (x + 400, top + 22), 24, DIM, "center")
         self.button("Close (Esc)", (box.right - 210, top, 170, 44), self.close_help,
+                    pygame.K_ESCAPE)
+        return top - y
+
+    # Credits
+
+    def open_credits(self):
+        self.showing_credits = True
+
+    def close_credits(self):
+        self.showing_credits = False
+
+    def linked_paragraph(self, text, x, y, width, size):
+        """Like paragraph(), but web addresses can be clicked."""
+        font, left = self.font(size), x
+        space = font.size(" ")[0]
+        for word in text.split():
+            if x > left and x + font.size(word)[0] > left + width:
+                x, y = left, y + size + 4
+            # Punctuation around an address isn't part of the link
+            for part in re.split(r"(https?://[^\s()]*[^\s().,!])", word):
+                rect = pygame.Rect((x, y), font.size(part))
+                color = TEXT
+                if part.startswith("http"):
+                    color = GOLD if rect.collidepoint(pygame.mouse.get_pos()) else LINK
+                    pygame.draw.line(self.canvas, color, rect.bottomleft, rect.bottomright)
+                    self.buttons.append((rect, None, lambda url=part: webbrowser.open(url)))
+                self.text(part, (x, y), size, color)
+                x = rect.right
+            x += space
+        return y + size + 4
+
+    def draw_credits(self):
+        """Draw the credits. Returns the space left above the button."""
+        self.buttons, self.sliders = [], []  # nothing behind the page can be used
+        self.panel((0, 0, WIDTH, HEIGHT), (5, 4, 16, 170))
+        box = pygame.Rect(130, 110, WIDTH - 260, HEIGHT - 220)
+        self.panel(box, (26, 21, 54, 255), GOLD)
+        self.text("Credits", (box.centerx, box.y + 48), 46, GOLD, "center")
+        y, top = box.y + 96, box.bottom - 62
+        for paragraph in credits.PARAGRAPHS:
+            y = self.linked_paragraph(paragraph, box.x + 40, y, box.width - 80, 26) + 18
+        self.button("Close (Esc)", (box.centerx - 85, top, 170, 44), self.close_credits,
                     pygame.K_ESCAPE)
         return top - y
 
@@ -783,6 +831,8 @@ class App:
             self.draw_quit_question()
         if self.help_page is not None:
             self.draw_help()
+        if self.showing_credits:
+            self.draw_credits()
         pygame.display.flip()
 
     def handle(self, event):

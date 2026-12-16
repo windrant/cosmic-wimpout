@@ -8,7 +8,7 @@ Dice game for 2-7 human or computer players, in Python with pygame.
 
 Keys: Space rolls, B banks, N continues, 1-9 pick from a list of choices,
 M turns the sound on or off, H shows how to
-play, Q quits to the menu. Click a human player's name to change it, on the
+play, C shows the credits (on the menu), Q quits to the menu. Click a human player's name to change it, on the
 setup screen or during a game.
 
 Names and settings are remembered in `~/.config/cosmic-wimpout/settings.json`.
@@ -20,6 +20,7 @@ used instead of the remembered ones.
 - `main.py`: the screens and animation
 - `art.py`: dice, background and sparks, all drawn in code
 - `guide.py`: the How to Play pages
+- `credits.py`: the text of the Credits screen
 - `sound.py`: sound effects, also generated in code
 - `settings.py`: remembers names and settings between sessions
 - `test_*.py`: run with `python3 -m unittest`

@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
@@ -145,6 +146,40 @@ class SliderTests(unittest.TestCase):
         self.app.new_game()
         self.mouse(pygame.MOUSEMOTION, (self.RIGHT, self.PLAYERS_Y))
         self.assertEqual(self.counts(), (2, 1))
+
+
+class CreditsTests(unittest.TestCase):
+    def setUp(self):
+        self.app = App()
+        self.app.draw()
+
+    def key(self, key):
+        self.app.handle(pygame.event.Event(pygame.KEYDOWN, key=key))
+        self.app.draw()
+
+    def click(self, pos):
+        self.app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos))
+        self.app.draw()
+
+    def test_opens_fits_and_closes(self):
+        self.click((350, 670))
+        self.assertTrue(self.app.showing_credits)
+        self.assertGreaterEqual(self.app.draw_credits(), 0)
+        self.key(pygame.K_SPACE)  # can't start a game behind the page
+        self.assertIsNone(self.app.game)
+        self.key(pygame.K_ESCAPE)
+        self.assertFalse(self.app.showing_credits)
+
+    def test_links_open_without_the_punctuation_around_them(self):
+        self.key(pygame.K_c)
+        links = [rect for rect, key, _ in self.app.buttons if key is None]
+        with mock.patch("main.webbrowser.open") as browser:
+            for rect in links:
+                self.click(rect.center)
+        self.assertEqual([call.args[0] for call in browser.call_args_list], [
+            "https://cosmicwimpout.com",
+            "https://boardgamegeek.com/filepage/247762/cosmic-wimpout-rules"])
+        self.assertTrue(self.app.showing_credits)
 
 
 class HelpTests(unittest.TestCase):
