@@ -9,6 +9,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pygame
 
+import guide
 from main import COMPUTER_NAMES, MAX_PLAYERS, App
 
 
@@ -144,6 +145,50 @@ class SliderTests(unittest.TestCase):
         self.app.new_game()
         self.mouse(pygame.MOUSEMOTION, (self.RIGHT, self.PLAYERS_Y))
         self.assertEqual(self.counts(), (2, 1))
+
+
+class HelpTests(unittest.TestCase):
+    def setUp(self):
+        self.app = App()
+        self.app.draw()
+
+    def key(self, key):
+        self.app.handle(pygame.event.Event(pygame.KEYDOWN, key=key))
+        self.app.draw()
+
+    def test_every_page_fits(self):
+        rules = self.app.rules
+        rules.freight_trains, rules.sun_freight_trains = False, True
+        for page in range(len(guide.PAGES)):
+            self.app.help_page = page
+            self.assertGreaterEqual(self.app.draw_help(), 0, guide.PAGES[page][0])
+
+    def test_turning_pages_stops_at_the_ends(self):
+        self.key(pygame.K_h)
+        self.key(pygame.K_LEFT)
+        self.assertEqual(self.app.help_page, 0)
+        for _ in range(20):
+            self.key(pygame.K_RIGHT)
+        self.assertEqual(self.app.help_page, len(guide.PAGES) - 1)
+        self.key(pygame.K_SPACE)  # can't start a game behind the page
+        self.assertIsNone(self.app.game)
+        self.key(pygame.K_ESCAPE)
+        self.assertIsNone(self.app.help_page)
+
+    def test_game_waits_while_help_is_open(self):
+        self.app.start()
+        self.app.draw()
+        game = self.app.game
+        game.current = 1  # a computer
+        self.app.draw()
+        self.key(pygame.K_h)
+        self.app.computer_moves_at = 0
+        self.app.update()
+        self.assertEqual(game.roll_count, 0)
+        self.key(pygame.K_ESCAPE)
+        self.app.computer_moves_at = 0
+        self.app.update()
+        self.assertEqual(game.roll_count, 1)
 
 
 class QuitTests(unittest.TestCase):

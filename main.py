@@ -12,6 +12,7 @@ import pygame
 
 import ai
 import art
+import guide
 import settings
 import sound
 from engine import (BLACK_DIE, BLACK_FACES, MAX_PLAYERS, MIN_PLAYERS, NUM_DICE, WHITE_FACES,
@@ -114,6 +115,7 @@ class App:
         self.buttons = []  # (rect, key, action), rebuilt every frame
         self.sliders = []  # (area, track, low, high, change), also rebuilt
         self.dragging = None  # the slider being dragged
+        self.help_page = None  # page number while How to Play is open
         self.reset_effects()
 
     def reset_effects(self):
@@ -393,6 +395,7 @@ class App:
             self.button(value, (650, y, 160, 30), action,
                         colors=(HOUSE, HOUSE_HOVER) if house else (BUTTON, BUTTON_HOVER))
         self.draw_names()
+        self.button("How to play (H)", (856, 648, 248, 52), self.open_help, pygame.K_h)
         self.button("Start (Space)", (WIDTH // 2 - 120, 648, 240, 52), self.start, pygame.K_SPACE)
 
     def start(self):
@@ -422,6 +425,78 @@ class App:
     def keep_playing(self):
         self.confirming_quit = False
         self.wait_for_computer()
+
+    # How to play
+
+    def open_help(self):
+        self.help_page = 0
+
+    def close_help(self):
+        self.help_page = None
+        self.wait_for_computer()
+
+    def turn_page(self, step):
+        self.help_page += step
+
+    def paragraph(self, text, x, y, width, size=24, color=TEXT):
+        """Draw text wrapped to `width`. Returns where the next line would go."""
+        line = ""
+        for word in text.split():
+            longer = f"{line} {word}".strip()
+            if self.font(size).size(longer)[0] > width:
+                self.text(line, (x, y), size, color)
+                y, longer = y + size, word
+            line = longer
+        self.text(line, (x, y), size, color)
+        return y + size
+
+    def dice_row(self, row, x, y, size):
+        for i, face in enumerate(row.dice):
+            black = row.all_black or (row.black and i == len(row.dice) - 1)
+            self.screen.blit(art.die_image(face, black, size), (x + i * (size + 5), y))
+        x += len(row.dice) * (size + 5) + 12
+        self.text(row.text, (x, y + size // 2), 26, anchor="midleft")
+        return y + size
+
+    def draw_help(self):
+        """Draw the open page. Returns the space left above the buttons."""
+        self.buttons, self.sliders = [], []  # nothing behind the page can be used
+        self.panel((0, 0, WIDTH, HEIGHT), (5, 4, 16, 170))
+        box = pygame.Rect(130, 30, WIDTH - 260, HEIGHT - 60)
+        self.panel(box, (26, 21, 54, 255), GOLD)
+        title, blocks = guide.PAGES[self.help_page]
+        self.text("HOW TO PLAY", (box.centerx, box.y + 28), 24, DIM, "center")
+        self.text(title, (box.centerx, box.y + 62), 46, GOLD, "center")
+        x, y, width = box.x + 40, box.y + 100, box.width - 80
+        for block in blocks:
+            if isinstance(block, guide.Dice):
+                y = self.dice_row(block, x, y, 46) + 12
+            elif isinstance(block, guide.Columns):
+                y += 6
+                for heading, rows, left in (("FLASHES", block.left, x),
+                                            ("FREIGHT TRAINS", block.right, x + 330)):
+                    self.text(heading, (left, y), 26, GOLD)
+                    for i, row in enumerate(rows):
+                        self.dice_row(row, left, y + 30 + i * 50, 42)
+                y += 30 + len(block.left) * 50
+            elif isinstance(block, guide.Item):
+                self.text(block.heading, (x, y), 28, GOLD)
+                if block.in_use and block.in_use(self.rules):
+                    tag = x + self.font(28).size(block.heading)[0] + 14
+                    self.text("on now", (tag, y + 3), 22, HOUSE_TEXT)
+                y = self.paragraph(block.text, x, y + 24, width) + 12
+            else:
+                y = self.paragraph(block, x, y, width) + 12
+
+        top, last = box.bottom - 62, len(guide.PAGES) - 1
+        self.button("Back (Left)", (x, top, 170, 44), lambda: self.turn_page(-1), pygame.K_LEFT,
+                    self.help_page > 0)
+        self.button("Next (Right)", (x + 182, top, 170, 44), lambda: self.turn_page(1),
+                    pygame.K_RIGHT, self.help_page < last)
+        self.text(f"{self.help_page + 1} of {last + 1}", (x + 400, top + 22), 24, DIM, "center")
+        self.button("Close (Esc)", (box.right - 210, top, 170, 44), self.close_help,
+                    pygame.K_ESCAPE)
+        return top - y
 
     def draw_quit_question(self):
         self.buttons = []  # nothing behind the question can be pressed
@@ -523,7 +598,8 @@ class App:
             self.next_firework = now + 450
             spot = (random.randint(SIDEBAR + 60, WIDTH - 60), random.randint(60, 420))
             self.sparks.burst(spot, random.choice((GOLD, GOOD, TEXT, (170, 130, 255))), 36, 330)
-        paused = self.editing is not None or self.confirming_quit
+        paused = (self.editing is not None or self.confirming_quit
+                  or self.help_page is not None)
         if self.computer_turn and not paused and now >= self.computer_moves_at:
             self.act(lambda: ai.take_action(game))
 
@@ -698,10 +774,13 @@ class App:
                     pygame.K_m)
         # Once the game is over, the New game button goes to the menu instead
         if self.game and (self.rolling or self.game.phase is not Phase.GAME_OVER):
-            self.button("Quit (Q)", (left, 58, 160, 32), self.ask_to_quit, pygame.K_q)
+            self.button("Quit (Q)", (left, 58, 77, 32), self.ask_to_quit, pygame.K_q)
+            self.button("Help (H)", (left + 83, 58, 77, 32), self.open_help, pygame.K_h)
         self.sparks.draw(self.screen)
         if self.confirming_quit:
             self.draw_quit_question()
+        if self.help_page is not None:
+            self.draw_help()
         pygame.display.flip()
 
     def handle(self, event):
