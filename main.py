@@ -1,0 +1,500 @@
+"""Cosmic Wimpout, pygame front end.
+
+Usage: python main.py [names of human players...]
+"""
+
+import math
+import random
+import sys
+
+import pygame
+
+import ai
+import art
+import sound
+from engine import (BLACK_DIE, BLACK_FACES, MAX_PLAYERS, MIN_PLAYERS, NUM_DICE, WHITE_FACES,
+                    Face, Game, Phase, Rules)
+
+WIDTH, HEIGHT = 1120, 720
+SIDEBAR = 270
+CENTER = (SIDEBAR + WIDTH) // 2  # middle of the play area
+TEXT, DIM, GOLD = (240, 238, 250), (158, 154, 188), art.GOLD
+GOOD, BAD = (110, 225, 160), (255, 105, 115)
+BUTTON, BUTTON_HOVER, BUTTON_OFF = (92, 70, 190), (120, 96, 225), (48, 44, 76)
+GLASS = (12, 10, 30, 165)  # see-through panels
+
+DIE_SIZE, KEPT_SIZE, DIE_SPACING = 116, 92, 146
+TABLE_Y, TRAY_Y = 206, 362  # centres of the loose dice and the dice set aside
+
+TARGETS = (300, 500, 1000)
+STYLES = ("mixed", *ai.PERSONALITIES)
+COMPUTER_DELAY = 1200  # milliseconds between computer moves, after any roll lands
+ROLL_TIME = 750  # milliseconds the dice tumble for
+BANNER_TIME = 1500
+COMPUTER_VOLUME = 0.6  # the computer's turns are quieter than yours
+
+
+class DieSprite:
+    """Where one die is drawn. Glides towards wherever the rules say it belongs."""
+
+    def __init__(self, index):
+        self.index = index
+        self.x = CENTER + (index - (NUM_DICE - 1) / 2) * DIE_SPACING
+        self.settle()
+
+    def settle(self):
+        self.y, self.size = TABLE_Y, DIE_SIZE
+        self.tilt = random.uniform(-7, 7)
+        self.spin = 0
+
+    def update(self, dt, kept):
+        ease = min(1, dt * 11)
+        self.y += ((TRAY_Y if kept else TABLE_Y) - self.y) * ease
+        self.size += ((KEPT_SIZE if kept else DIE_SIZE) - self.size) * ease
+
+    def start_roll(self):
+        self.tilt = random.uniform(-7, 7)
+        self.spin = random.choice((-1, 1)) * random.uniform(360, 620)
+
+    def draw(self, screen, face, progress, shake=0):
+        """`progress` runs from 0 to 1 while this die tumbles, then stays at 1."""
+        left = 1 - progress
+        hop = abs(math.cos(progress * math.pi * 2.5)) * 70 * left
+        black = self.index == BLACK_DIE
+        if left:
+            faces = BLACK_FACES if black else WHITE_FACES
+            face = faces[(int(progress * 11) * 5 + self.index * 2) % len(faces)]
+        shade = art.shadow(int(self.size * 1.35))
+        screen.blit(shade, shade.get_rect(center=(self.x, self.y + self.size * 0.5)))
+        image = art.die_image(face, black, DIE_SIZE)
+        image = pygame.transform.rotozoom(image, self.tilt + self.spin * left ** 2,
+                                          self.size / DIE_SIZE)
+        if face is None:
+            image.set_alpha(110)
+        screen.blit(image, image.get_rect(center=(self.x + shake, self.y - hop)))
+
+
+class App:
+    def __init__(self, names=()):
+        sound.prepare()
+        pygame.init()
+        pygame.display.set_caption("Cosmic Wimpout")
+        self.screen = pygame.display.set_mode((WIDTH, HEIGHT), pygame.SCALED | pygame.RESIZABLE)
+        pygame.display.set_icon(art.die_image(Face.SUN, True, 64))
+        self.canvas = self.screen  # where text and panels are being drawn
+        self.hud = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        self.clock = pygame.time.Clock()
+        self.fonts = {}
+        self.sky = art.Sky(WIDTH, HEIGHT)
+        self.sparks = art.Sparks()
+        self.sounds = sound.SoundBox()
+
+        self.names = list(names)[:MAX_PLAYERS]
+        self.num_players = max(MIN_PLAYERS, len(self.names))
+        self.num_computers = self.num_players - max(1, len(self.names))
+        self.style = "mixed"  # computer personality
+        self.rules = Rules()
+        self.game = None  # None means the setup screen is showing
+        self.buttons = []  # (rect, key, action), rebuilt every frame
+        self.reset_effects()
+
+    def reset_effects(self):
+        self.sprites = [DieSprite(i) for i in range(NUM_DICE)]
+        self.shown_scores = {}  # scores count up to their real value
+        self.roll_started = None
+        self.banner = None  # (text, color, start time)
+        self.next_firework = 0
+        self.computer_moves_at = 0
+
+    # Drawing helpers
+
+    def font(self, size):
+        if size not in self.fonts:
+            self.fonts[size] = pygame.font.Font(None, size)
+        return self.fonts[size]
+
+    def text(self, text, pos, size=26, color=TEXT, anchor="topleft"):
+        image = self.font(size).render(text, True, color)
+        self.canvas.blit(image, image.get_rect(**{anchor: pos}))
+
+    def play(self, name):
+        """Play a sound, more quietly when a computer is playing."""
+        self.sounds.play(name, COMPUTER_VOLUME if self.computer_turn else 1)
+
+    def panel(self, rect, color=GLASS, outline=None):
+        rect = pygame.Rect(rect)
+        surface = pygame.Surface(rect.size, pygame.SRCALPHA)
+        pygame.draw.rect(surface, color, surface.get_rect(), border_radius=14)
+        if outline:
+            pygame.draw.rect(surface, outline, surface.get_rect(), 2, border_radius=14)
+        self.canvas.blit(surface, rect)
+
+    def button(self, label, rect, action, key=None, enabled=True):
+        rect, size = pygame.Rect(rect), 26
+        while self.font(size).size(label)[0] > rect.width - 12:
+            size -= 1
+        hover = enabled and rect.collidepoint(pygame.mouse.get_pos())
+        color = BUTTON_HOVER if hover else BUTTON if enabled else BUTTON_OFF
+        pygame.draw.rect(self.screen, [c // 2 for c in color], rect.move(0, 4), border_radius=12)
+        pygame.draw.rect(self.screen, color, rect, border_radius=12)
+        self.text(label, rect.center, size, TEXT if enabled else DIM, anchor="center")
+        if enabled:
+            self.buttons.append((rect, key, action))
+
+    # Setup screen
+
+    def draw_setup(self):
+        rules = self.rules
+        self.text("COSMIC WIMPOUT", (WIDTH // 2, 62), 84, GOLD, "center")
+        faces = [(f, False) for f in WHITE_FACES] + [(Face.SUN, True)]
+        for i, (face, black) in enumerate(faces):
+            bob = 5 * math.sin(pygame.time.get_ticks() / 600 + i * 0.8)
+            image = art.die_image(face, black, 58)
+            self.screen.blit(image, image.get_rect(center=(WIDTH // 2 + (i - 3) * 78, 142 + bob)))
+
+        def cycle_players():
+            self.num_players = self.num_players % MAX_PLAYERS + 1
+            self.num_players = max(MIN_PLAYERS, self.num_players)
+            self.num_computers = min(self.num_computers, self.num_players)
+
+        def cycle_computers():
+            self.num_computers = (self.num_computers + 1) % (self.num_players + 1)
+
+        def cycle_style():
+            self.style = STYLES[(STYLES.index(self.style) + 1) % len(STYLES)]
+
+        def cycle_target():
+            rules.target = TARGETS[(TARGETS.index(rules.target) + 1) % len(TARGETS)]
+
+        def opening():
+            if rules.seeding_turn:
+                return "Seeding turn"
+            return f"{rules.opening_minimum} points" if rules.opening_minimum else "No minimum"
+
+        def cycle_opening():
+            if rules.seeding_turn:
+                rules.seeding_turn, rules.opening_minimum = False, 35
+            elif rules.opening_minimum:
+                rules.opening_minimum = 0
+            else:
+                rules.seeding_turn = True
+
+        def toggle(name):
+            return lambda: setattr(rules, name, not getattr(rules, name))
+
+        def on_off(value):
+            return "On" if value else "Off"
+
+        rows = [
+            ("Players", self.num_players, cycle_players),
+            ("Computer players", self.num_computers, cycle_computers),
+            ("Computer personality", self.style.title(), cycle_style),
+            ("Points to win", rules.target, cycle_target),
+            ("To get on the board", opening(), cycle_opening),
+            ("Ending", "Last Lick" if rules.last_lick else "End Game", toggle("last_lick")),
+            ("Freight Trains", on_off(rules.freight_trains), toggle("freight_trains")),
+            ("Sun completes Freight Trains", on_off(rules.sun_freight_trains),
+             toggle("sun_freight_trains")),
+            ("Keep only the dice you want", on_off(rules.keep_what_you_want),
+             toggle("keep_what_you_want")),
+            ("No tied scores (keep rolling)", on_off(rules.keep_rolling), toggle("keep_rolling")),
+        ]
+        self.panel((280, 188, 560, 432))
+        for i, (label, value, action) in enumerate(rows):
+            y = 200 + i * 41
+            self.text(label, (310, y + 17), anchor="midleft")
+            self.button(str(value), (650, y, 160, 33), action)
+        self.button("Start (Space)", (WIDTH // 2 - 120, 640, 240, 54), self.start, pygame.K_SPACE)
+
+    def start(self):
+        humans = self.num_players - self.num_computers
+        names = self.names[:humans]
+        names += [f"Player {i + 1}" for i in range(len(names), humans)]
+        names += [f"Computer {i + 1}" for i in range(self.num_computers)]
+        self.game = Game(names, self.rules)
+        styles = [self.style]
+        if self.style == "mixed":
+            styles = random.sample(list(ai.PERSONALITIES), len(ai.PERSONALITIES))
+        for i, player in enumerate(self.game.players[humans:]):
+            player.computer = styles[i % len(styles)]
+        self.reset_effects()
+        self.wait_for_computer()
+
+    def new_game(self):
+        self.game = None
+
+    # Making moves
+
+    @property
+    def computer_turn(self):
+        game = self.game
+        return bool(game and game.player.computer) and game.phase is not Phase.GAME_OVER
+
+    @property
+    def rolling(self):
+        return self.roll_started is not None
+
+    def wait_for_computer(self):
+        self.computer_moves_at = pygame.time.get_ticks() + COMPUTER_DELAY
+
+    def act(self, action):
+        """Run a game action, then start whatever animation it calls for."""
+        game = self.game
+        rolls, turns, play = game.roll_count, game.turn_count, game.last_play
+        player, score = game.player, game.player.score
+        action()
+        self.wait_for_computer()
+        if game.roll_count != rolls:
+            self.roll_started = pygame.time.get_ticks()
+            self.banner = None
+            self.play("roll")
+            for i in game.last_rolled:
+                self.sprites[i].start_roll()
+        elif game.last_play and game.last_play is not play:
+            self.show_result()
+        elif game.phase is Phase.GAME_OVER:
+            self.banner = (f"{game.winner.name.upper()} WINS!", GOLD, pygame.time.get_ticks())
+            self.play("win")
+        elif game.turn_count != turns:
+            self.banner = None
+            if player.score > score:
+                self.sounds.play("bank", COMPUTER_VOLUME if player.computer else 1)
+            for sprite in self.sprites:
+                sprite.settle()
+
+    def show_result(self):
+        """Announce the last roll, once the dice have landed."""
+        game, play = self.game, self.game.last_play
+        if game.phase is Phase.GAME_OVER:
+            text, color, effect = "FREIGHT TRAIN OF STARS!", GOLD, "win"
+        elif game.phase is Phase.TURN_OVER and not play:
+            effect = "supernova" if game.player.out else "wimpout"
+            text, color = f"{effect.upper()}!", BAD
+        elif game.reroll:
+            text, color, effect = "Matched the flash!", TEXT, "reroll"
+        elif play:
+            effect = ("flash" if play.flash else
+                      "freight" if play.label.startswith("Freight") else "score")
+            big = effect != "score"
+            text = f"{play.label}! +{play.points}" if big else f"+{play.points}"
+            color = GOLD if big else GOOD
+            for position in play.used:
+                sprite = self.sprites[game.last_rolled[position]]
+                self.sparks.burst((sprite.x, sprite.y), color, 22 if big else 8)
+        elif game.phase is Phase.CHOOSE:
+            self.play("choose")
+            return
+        else:  # only in a seeding turn, where there are no wimpouts
+            text, color, effect = "Nothing scored!", TEXT, "reroll"
+        self.play(effect)
+        self.banner = (text, color, pygame.time.get_ticks())
+
+    def update(self, dt=0.0):
+        now, game = pygame.time.get_ticks(), self.game
+        self.sparks.update(dt)
+        if not game:
+            return
+        if self.rolling and now - self.roll_started >= ROLL_TIME:
+            self.roll_started = None
+            self.wait_for_computer()
+            self.show_result()
+        for sprite, die in zip(self.sprites, game.dice):
+            sprite.update(dt, die.scored and not self.rolling_die(sprite.index))
+        if self.rolling:
+            return
+        for player in game.players:
+            shown = self.shown_scores.get(player, 0)
+            step = max(1, (player.score - shown) * dt * 6)
+            self.shown_scores[player] = min(player.score, shown + step)
+        if game.phase is Phase.GAME_OVER and now >= self.next_firework:
+            self.next_firework = now + 450
+            spot = (random.randint(SIDEBAR + 60, WIDTH - 60), random.randint(60, 420))
+            self.sparks.burst(spot, random.choice((GOLD, GOOD, TEXT, (170, 130, 255))), 36, 330)
+        if self.computer_turn and now >= self.computer_moves_at:
+            self.act(lambda: ai.take_action(game))
+
+    def rolling_die(self, index):
+        return self.rolling and index in self.game.last_rolled
+
+    # Game screen
+
+    def draw_game(self):
+        # The engine knows the result as soon as the dice are thrown. Keep
+        # showing the old scores and log until they land.
+        if not self.rolling:
+            self.hud.fill((0, 0, 0, 0))
+            self.canvas = self.hud
+            self.draw_scores()
+            self.draw_header()
+            self.draw_log()
+            self.canvas = self.screen
+        self.screen.blit(self.hud, (0, 0))
+        self.draw_dice()
+        self.draw_banner()
+        if self.rolling:
+            self.text("Rolling...", (CENTER, 458), 28, DIM, "center")
+        else:
+            self.draw_status()
+            self.draw_actions()
+
+    def draw_scores(self):
+        game = self.game
+        self.panel((12, 12, SIDEBAR - 24, HEIGHT - 24))
+        self.text(f"FIRST TO {game.rules.target}", (SIDEBAR // 2, 40), 26, GOLD, "center")
+        for i, player in enumerate(game.players):
+            card = pygame.Rect(22, 66 + i * 90, SIDEBAR - 44, 82)
+            current = i == game.current and game.phase is not Phase.GAME_OVER
+            won = player is game.winner
+            if current or won:
+                self.panel(card, (92, 70, 190, 130), GOLD if won else (150, 125, 245))
+            color = DIM if player.out else TEXT
+            self.text(player.name[:13], (card.x + 12, card.y + 12), 28, color)
+            score = int(self.shown_scores.get(player, 0))
+            self.text(str(score), (card.right - 12, card.y + 9), 34, color, "topright")
+            note = ("winner" if won else "out" if player.out else
+                    "leader" if player is game.leader else
+                    "" if player.on_board else "not on the board")
+            note = ", ".join(filter(None, (player.computer, note)))
+            self.text(note, (card.x + 12, card.y + 38), 21, DIM)
+            bar = pygame.Rect(card.x + 12, card.bottom - 17, card.width - 24, 7)
+            pygame.draw.rect(self.canvas, (60, 55, 95), bar, border_radius=4)
+            filled = int(bar.width * min(1, score / game.rules.target))
+            if filled >= 4:
+                fill = DIM if player.out else GOLD
+                pygame.draw.rect(self.canvas, fill, (*bar.topleft, filled, 7), border_radius=4)
+
+    def draw_header(self):
+        game = self.game
+        over = game.phase is Phase.GAME_OVER
+        turn = "seeding turn" if game.seeding else "turn"
+        self.text("Game over" if over else f"{game.player.name}'s {turn}", (SIDEBAR + 30, 34), 44)
+        self.text(str(game.turn_points), (WIDTH - 30, 18), 76, GOLD, "topright")
+        self.text("points this turn", (WIDTH - 30, 76), 22, DIM, "topright")
+        self.panel((SIDEBAR + 20, TRAY_Y - 64, WIDTH - SIDEBAR - 40, 128))
+        if not any(die.scored for die in game.dice):
+            self.text("SET ASIDE", (CENTER, TRAY_Y), 30, (82, 76, 122), "center")
+
+    def draw_dice(self):
+        now = pygame.time.get_ticks()
+        shake = 0
+        if self.banner and self.game.phase is Phase.TURN_OVER and not self.game.last_play:
+            age = (now - self.banner[2]) / 1000
+            shake = 12 * math.sin(age * 55) * max(0, 1 - age * 2)
+        for sprite, die in zip(self.sprites, self.game.dice):
+            progress = 1
+            if self.rolling_die(sprite.index):
+                progress = min(1, (now - self.roll_started) / max(1, ROLL_TIME))
+            sprite.draw(self.screen, die.face, progress, shake)
+
+    def draw_banner(self):
+        if not self.banner:
+            return
+        text, color, start = self.banner
+        age = pygame.time.get_ticks() - start
+        if self.game.phase in (Phase.TURN_OVER, Phase.GAME_OVER):
+            age = min(age, 200)  # stays up until the player moves on
+        if age < BANNER_TIME:
+            size = 36 + int(20 * min(1, age / 150))
+            self.text(text, (CENTER + 2, 119), size, (10, 8, 24), "center")
+            self.text(text, (CENTER, 116), size, color, "center")
+
+    def draw_status(self):
+        game = self.game
+        if game.phase is Phase.GAME_OVER:
+            message, color = f"{game.winner.name} wins the game!", GOLD
+        elif game.phase is Phase.TURN_OVER and game.last_play:
+            message, color = f"{game.player.name} starts with {game.player.score} points", GOOD
+        elif game.phase is Phase.TURN_OVER:
+            message = f"{game.player.name} is out of the game" if game.player.out else \
+                f"{game.player.name} scores nothing this turn"
+            color = BAD
+        elif self.computer_turn:
+            message, color = f"{game.player.name} is playing...", DIM
+        elif game.phase is Phase.CHOOSE:
+            message, color = "The Flaming Sun is wild. Choose how to use it:", GOLD
+            if game.rules.keep_what_you_want:
+                message = "Choose what to keep. The rest can be rolled again:"
+        else:
+            message = game.must_roll_reason or "Roll again or bank your points"
+            color = TEXT
+        self.text(message, (CENTER, 458), 28, color, "center")
+
+    def draw_actions(self):
+        game, y = self.game, 486
+        if game.phase is Phase.GAME_OVER:
+            self.button("New game (N)", (CENTER - 110, y, 220, 54), self.new_game, pygame.K_n)
+        elif self.computer_turn:
+            pass  # no buttons while the computer plays
+        elif game.phase is Phase.TURN_OVER:
+            self.button("Continue (N)", (CENTER - 110, y, 220, 54),
+                        lambda: self.act(game.next_turn), pygame.K_n)
+        elif game.phase is Phase.CHOOSE:
+            plays = game.plays
+            columns = min(len(plays), 3 if len(plays) <= 9 else 4)
+            width = 276 if columns <= 3 else 206
+            step, height = (62, 54) if len(plays) <= 3 else (39, 33)
+            left = CENTER - columns * width // 2 + 4
+            for i, play in enumerate(plays):
+                label = f"{i + 1}: {play.label} (+{play.points})"
+                rect = (left + i % columns * width, y - 4 + i // columns * step, width - 8, height)
+                self.button(label, rect, lambda i=i: self.act(lambda: game.choose(i)),
+                            pygame.K_1 + i if i < 9 else None)
+        else:
+            count = len(game.dice_to_roll)
+            noun = "die" if count == 1 else "dice"
+            self.button(f"Roll {count} {noun} (Space)", (CENTER - 240, y, 230, 54),
+                        lambda: self.act(game.roll), pygame.K_SPACE)
+            label = f"Bank {game.turn_points} (B)" if game.can_bank else "Bank (B)"
+            self.button(label, (CENTER + 10, y, 230, 54),
+                        lambda: self.act(game.bank), pygame.K_b, game.can_bank)
+
+    def draw_log(self):
+        self.panel((SIDEBAR + 20, 604, WIDTH - SIDEBAR - 40, 104))
+        lines = self.game.log[-4:]
+        for i, line in enumerate(lines):
+            color = TEXT if i == len(lines) - 1 else DIM
+            self.text(line, (SIDEBAR + 38, 613 + i * 22), 22, color)
+
+    # Main loop
+
+    def draw(self):
+        self.buttons = []
+        self.sky.draw(self.screen, pygame.time.get_ticks() / 1000)
+        if self.game:
+            self.draw_game()
+        else:
+            self.draw_setup()
+        state = "off" if self.sounds.muted else "on"
+        left = 780 if self.game else WIDTH - 180
+        self.button(f"Sound {state} (M)", (left, 18, 160, 32), self.sounds.toggle_mute,
+                    pygame.K_m)
+        self.sparks.draw(self.screen)
+        pygame.display.flip()
+
+    def handle(self, event):
+        for rect, key, action in self.buttons:
+            clicked = (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                       and rect.collidepoint(event.pos))
+            pressed = event.type == pygame.KEYDOWN and key is not None and event.key == key
+            if clicked or pressed:
+                if not self.game:
+                    self.sounds.play("click")
+                action()
+                self.draw()  # refresh the buttons before the next event
+                return
+
+    def run(self):
+        self.draw()
+        while True:
+            dt = min(0.05, self.clock.tick(60) / 1000)
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    pygame.quit()
+                    return
+                self.handle(event)
+            self.update(dt)
+            self.draw()
+
+
+if __name__ == "__main__":
+    App(sys.argv[1:]).run()
