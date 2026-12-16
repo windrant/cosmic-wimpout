@@ -23,6 +23,7 @@ CENTER = (SIDEBAR + WIDTH) // 2  # middle of the play area
 TEXT, DIM, GOLD = (240, 238, 250), (158, 154, 188), art.GOLD
 GOOD, BAD = (110, 225, 160), (255, 105, 115)
 BUTTON, BUTTON_HOVER, BUTTON_OFF = (92, 70, 190), (120, 96, 225), (48, 44, 76)
+HOUSE, HOUSE_HOVER, HOUSE_TEXT = (178, 84, 24), (208, 106, 40), (255, 165, 90)
 GLASS = (12, 10, 30, 165)  # see-through panels
 
 DIE_SIZE, KEPT_SIZE, DIE_SPACING = 116, 92, 146
@@ -195,12 +196,12 @@ class App:
             pygame.draw.rect(surface, outline, surface.get_rect(), 2, border_radius=14)
         self.canvas.blit(surface, rect)
 
-    def button(self, label, rect, action, key=None, enabled=True):
+    def button(self, label, rect, action, key=None, enabled=True, colors=(BUTTON, BUTTON_HOVER)):
         rect, size = pygame.Rect(rect), 26
         while self.font(size).size(label)[0] > rect.width - 12:
             size -= 1
-        hover = enabled and rect.collidepoint(pygame.mouse.get_pos())
-        color = BUTTON_HOVER if hover else BUTTON if enabled else BUTTON_OFF
+        hover = rect.collidepoint(pygame.mouse.get_pos())
+        color = colors[hover] if enabled else BUTTON_OFF
         pygame.draw.rect(self.screen, [c // 2 for c in color], rect.move(0, 4), border_radius=12)
         pygame.draw.rect(self.screen, color, rect, border_radius=12)
         self.text(label, rect.center, size, TEXT if enabled else DIM, anchor="center")
@@ -256,7 +257,7 @@ class App:
 
     def draw_names(self):
         """The list of players on the setup screen."""
-        self.panel((856, 188, 248, 432))
+        self.panel((856, 188, 248, 446))
         self.text("PLAYER NAMES", (980, 212), 26, GOLD, "center")
         humans = self.num_players - self.num_computers
         for seat in range(self.num_players):
@@ -270,7 +271,7 @@ class App:
                 self.button(self.names[seat], rect, lambda seat=seat: self.start_editing(seat))
         if humans:
             hint = "Enter saves, Esc cancels" if self.editing is not None else "Click to rename"
-            self.text(hint, (980, 596), 22, DIM, "center")
+            self.text(hint, (980, 608), 22, DIM, "center")
 
     # Setup screen
 
@@ -321,22 +322,38 @@ class App:
             ("Computer players", self.num_computers, cycle_computers),
             ("Computer personality", self.style.title(), cycle_style),
             ("Points to win", rules.target, cycle_target),
-            ("To get on the board", opening(), cycle_opening),
             ("Ending", "Last Lick" if rules.last_lick else "End Game", toggle("last_lick")),
-            ("Freight Trains", on_off(rules.freight_trains), toggle("freight_trains")),
-            ("Sun completes Freight Trains", on_off(rules.sun_freight_trains),
-             toggle("sun_freight_trains")),
-            ("Keep only the dice you want", on_off(rules.keep_what_you_want),
-             toggle("keep_what_you_want")),
-            ("No tied scores (keep rolling)", on_off(rules.keep_rolling), toggle("keep_rolling")),
         ]
-        self.panel((280, 188, 560, 432))
+        # Section 7 of the rulebook. The last item says if a house rule is in use.
+        house_rows = [
+            ("To get on the board", opening(), cycle_opening,
+             rules.seeding_turn or not rules.opening_minimum),
+            ("Freight Trains", on_off(rules.freight_trains), toggle("freight_trains"),
+             not rules.freight_trains),
+            ("Sun completes Freight Trains", on_off(rules.sun_freight_trains),
+             toggle("sun_freight_trains"), rules.sun_freight_trains),
+            ("Keep only the dice you want", on_off(rules.keep_what_you_want),
+             toggle("keep_what_you_want"), rules.keep_what_you_want),
+            ("No tied scores (keep rolling)", on_off(rules.keep_rolling), toggle("keep_rolling"),
+             rules.keep_rolling),
+        ]
+        self.panel((280, 188, 560, 218))
         for i, (label, value, action) in enumerate(rows):
-            y = 200 + i * 41
-            self.text(label, (310, y + 17), anchor="midleft")
-            self.button(str(value), (650, y, 160, 33), action)
+            y = 198 + i * 40
+            self.text(label, (300, y + 16), anchor="midleft")
+            self.button(str(value), (650, y, 160, 31), action)
+
+        self.panel((280, 412, 560, 222), outline=HOUSE)
+        self.text("COMMON HOUSE RULES", (300, 429), 22, HOUSE_TEXT, "midleft")
+        for i, (label, value, action, house) in enumerate(house_rows):
+            y = 444 + i * 37
+            self.text(label, (300, y + 15), anchor="midleft")
+            tag, color = ("house rule", HOUSE_TEXT) if house else ("default", DIM)
+            self.text(tag, (640, y + 15), 20, color, "midright")
+            self.button(value, (650, y, 160, 30), action,
+                        colors=(HOUSE, HOUSE_HOVER) if house else (BUTTON, BUTTON_HOVER))
         self.draw_names()
-        self.button("Start (Space)", (WIDTH // 2 - 120, 640, 240, 54), self.start, pygame.K_SPACE)
+        self.button("Start (Space)", (WIDTH // 2 - 120, 648, 240, 52), self.start, pygame.K_SPACE)
 
     def start(self):
         humans = self.num_players - self.num_computers
