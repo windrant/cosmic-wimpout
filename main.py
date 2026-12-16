@@ -112,6 +112,8 @@ class App:
         self.seats = {}  # seat number of each human in the game
         self.game = None  # None means the setup screen is showing
         self.buttons = []  # (rect, key, action), rebuilt every frame
+        self.sliders = []  # (area, track, low, high, change), also rebuilt
+        self.dragging = None  # the slider being dragged
         self.reset_effects()
 
     def reset_effects(self):
@@ -208,6 +210,43 @@ class App:
         if enabled:
             self.buttons.append((rect, key, action))
 
+    def slider(self, value, low, high, rect, change):
+        """A slider for whole numbers. `change` is called with each new value."""
+        area = pygame.Rect(rect)
+        track = pygame.Rect(area.x + 12, area.centery - 3, area.width - 52, 6)
+        spacing = track.width / (high - low)
+        knob = (track.x + round((value - low) * spacing), track.centery)
+        active = self.dragging[1] == track if self.dragging else \
+            area.collidepoint(pygame.mouse.get_pos())
+        pygame.draw.rect(self.screen, (60, 55, 95), track, border_radius=3)
+        pygame.draw.rect(self.screen, BUTTON_HOVER, (*track.topleft, knob[0] - track.x, 6),
+                         border_radius=3)
+        for step in range(high - low + 1):
+            color = BUTTON_HOVER if low + step <= value else (92, 86, 135)
+            pygame.draw.circle(self.screen, color, (track.x + round(step * spacing), knob[1]), 5)
+        pygame.draw.circle(self.screen, TEXT, knob, 12 if active else 10)
+        pygame.draw.circle(self.screen, BUTTON, knob, 7 if active else 6)
+        self.text(str(value), (area.right - 8, area.centery), 30, anchor="midright")
+        self.sliders.append((area, track, low, high, change))
+
+    def drag(self, event):
+        """Handle an event for the sliders. True if it was used up."""
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self.dragging = next((s for s in self.sliders if s[0].collidepoint(event.pos)), None)
+        elif event.type == pygame.MOUSEBUTTONUP or (
+                event.type == pygame.MOUSEMOTION and not event.buttons[0]):
+            self.dragging = None
+        if not self.dragging or event.type not in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION):
+            return False
+        _, track, low, high, change = self.dragging
+        step = round((event.pos[0] - track.x) / track.width * (high - low))
+        before = self.num_players, self.num_computers
+        change(max(low, min(high, low + step)))
+        if (self.num_players, self.num_computers) != before:
+            self.sounds.play("click")
+            self.save_settings()
+        return True
+
     # Typing names
 
     def fit_name(self, name):
@@ -284,13 +323,12 @@ class App:
             image = art.die_image(face, black, 58)
             self.screen.blit(image, image.get_rect(center=(WIDTH // 2 + (i - 3) * 78, 142 + bob)))
 
-        def cycle_players():
-            self.num_players = self.num_players % MAX_PLAYERS + 1
-            self.num_players = max(MIN_PLAYERS, self.num_players)
-            self.num_computers = min(self.num_computers, self.num_players)
+        def set_players(number):
+            self.num_players = number
+            self.num_computers = min(self.num_computers, number)
 
-        def cycle_computers():
-            self.num_computers = (self.num_computers + 1) % (self.num_players + 1)
+        def set_computers(number):
+            self.num_computers = number
 
         def cycle_style():
             self.style = STYLES[(STYLES.index(self.style) + 1) % len(STYLES)]
@@ -318,8 +356,6 @@ class App:
             return "On" if value else "Off"
 
         rows = [
-            ("Players", self.num_players, cycle_players),
-            ("Computer players", self.num_computers, cycle_computers),
             ("Computer personality", self.style.title(), cycle_style),
             ("Points to win", rules.target, cycle_target),
             ("Ending", "Last Lick" if rules.last_lick else "End Game", toggle("last_lick")),
@@ -338,8 +374,12 @@ class App:
              rules.keep_rolling),
         ]
         self.panel((280, 188, 560, 218))
+        self.text("Players", (300, 214), anchor="midleft")
+        self.slider(self.num_players, MIN_PLAYERS, MAX_PLAYERS, (560, 198, 250, 32), set_players)
+        self.text("Computer players", (300, 254), anchor="midleft")
+        self.slider(self.num_computers, 0, self.num_players, (560, 238, 250, 32), set_computers)
         for i, (label, value, action) in enumerate(rows):
-            y = 198 + i * 40
+            y = 278 + i * 40
             self.text(label, (300, y + 16), anchor="midleft")
             self.button(str(value), (650, y, 160, 31), action)
 
@@ -368,6 +408,7 @@ class App:
             styles = random.sample(list(ai.PERSONALITIES), len(ai.PERSONALITIES))
         for i, player in enumerate(self.game.players[humans:]):
             player.computer = styles[i % len(styles)]
+        self.dragging = None
         self.reset_effects()
         self.wait_for_computer()
 
@@ -645,6 +686,7 @@ class App:
 
     def draw(self):
         self.buttons = []
+        self.sliders = []
         self.sky.draw(self.screen, pygame.time.get_ticks() / 1000)
         if self.game:
             self.draw_game()
@@ -664,6 +706,9 @@ class App:
 
     def handle(self, event):
         if self.editing is not None and self.edit(event):
+            return
+        if not self.game and self.drag(event):
+            self.draw()  # a new number of players moves things around
             return
         if (self.confirming_quit and event.type == pygame.KEYDOWN
                 and event.key == pygame.K_ESCAPE):

@@ -99,6 +99,53 @@ class RenameTests(unittest.TestCase):
         self.assertLess(len(self.app.fit_name("W" * 13)), 13)
 
 
+class SliderTests(unittest.TestCase):
+    PLAYERS_Y, COMPUTERS_Y = 214, 254
+    LEFT, RIGHT = 572, 770  # ends of the tracks
+
+    def setUp(self):
+        self.app = App()
+        self.app.draw()
+
+    def mouse(self, kind, pos, held=True):
+        details = {"buttons": (held, 0, 0)} if kind == pygame.MOUSEMOTION else {"button": 1}
+        self.app.handle(pygame.event.Event(kind, pos=pos, **details))
+
+    def counts(self):
+        return self.app.num_players, self.app.num_computers
+
+    def test_click_and_drag(self):
+        self.mouse(pygame.MOUSEBUTTONDOWN, (self.RIGHT, self.PLAYERS_Y))
+        self.assertEqual(self.counts(), (7, 1))
+        self.mouse(pygame.MOUSEMOTION, (self.LEFT + 80, 600))  # may wander off the track
+        self.assertEqual(self.counts(), (4, 1))
+        self.mouse(pygame.MOUSEMOTION, (-50, self.PLAYERS_Y))
+        self.assertEqual(self.counts(), (2, 1))
+        self.mouse(pygame.MOUSEBUTTONUP, (-50, self.PLAYERS_Y))
+        self.mouse(pygame.MOUSEMOTION, (self.RIGHT, self.PLAYERS_Y))
+        self.assertEqual(self.counts(), (2, 1))
+
+    def test_computers_never_outnumber_players(self):
+        self.mouse(pygame.MOUSEBUTTONDOWN, (self.RIGHT, self.PLAYERS_Y))
+        self.mouse(pygame.MOUSEBUTTONUP, (self.RIGHT, self.PLAYERS_Y))
+        self.mouse(pygame.MOUSEBUTTONDOWN, (self.RIGHT, self.COMPUTERS_Y))
+        self.mouse(pygame.MOUSEBUTTONUP, (self.RIGHT, self.COMPUTERS_Y))
+        self.assertEqual(self.counts(), (7, 7))
+        self.mouse(pygame.MOUSEBUTTONDOWN, (self.LEFT, self.PLAYERS_Y))
+        self.assertEqual(self.counts(), (2, 2))
+
+    def test_drag_stops_if_released_outside_or_game_starts(self):
+        self.mouse(pygame.MOUSEBUTTONDOWN, (self.LEFT, self.PLAYERS_Y))
+        self.mouse(pygame.MOUSEMOTION, (self.RIGHT, self.PLAYERS_Y), held=False)
+        self.assertEqual(self.counts(), (2, 1))
+        self.mouse(pygame.MOUSEBUTTONDOWN, (self.LEFT, self.PLAYERS_Y))
+        self.app.start()
+        self.mouse(pygame.MOUSEMOTION, (self.RIGHT, self.PLAYERS_Y))
+        self.app.new_game()
+        self.mouse(pygame.MOUSEMOTION, (self.RIGHT, self.PLAYERS_Y))
+        self.assertEqual(self.counts(), (2, 1))
+
+
 class QuitTests(unittest.TestCase):
     def setUp(self):
         self.app = App(["Alice"])
