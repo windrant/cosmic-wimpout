@@ -1,0 +1,154 @@
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+import pygame
+
+from main import App
+
+
+class RenameTests(unittest.TestCase):
+    def setUp(self):
+        self.app = App(["Alice", "Bob"])
+        self.app.num_players, self.app.num_computers = 3, 1
+        self.app.draw()
+
+    def key(self, key):
+        self.app.handle(pygame.event.Event(pygame.KEYDOWN, key=key))
+        self.app.draw()
+
+    def type(self, text):
+        for letter in text:
+            # A real key press sends both events
+            self.key(ord(letter.lower()))
+            self.app.handle(pygame.event.Event(pygame.TEXTINPUT, text=letter))
+
+    def click(self, pos):
+        self.app.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos))
+        self.app.draw()
+
+    def clear(self):
+        for _ in range(20):
+            self.key(pygame.K_BACKSPACE)
+
+    def test_rename_on_setup_screen(self):
+        self.click((980, 255))
+        self.clear()
+        self.type("Mo B")  # M and Space are shortcuts, but not while typing
+        self.assertIsNone(self.app.game)
+        self.assertFalse(self.app.sounds.muted)
+        self.key(pygame.K_RETURN)
+        self.key(pygame.K_SPACE)
+        self.assertEqual([p.name for p in self.app.game.players], ["Mo B", "Bob", "Computer 1"])
+
+    def test_clicking_start_saves_the_name(self):
+        self.click((980, 255))
+        self.type("X")
+        self.click((560, 666))
+        self.assertEqual(self.app.game.players[0].name, "AliceX")
+
+    def test_rename_during_game_is_kept_for_the_next(self):
+        self.app.start()
+        self.app.draw()
+        game = self.app.game
+        game.players.reverse()  # a seeding turn can change the order
+        self.app.draw()
+        self.click((100, 66 + 90 + 40))  # second card, still Bob
+        self.clear()
+        self.type("Bea")
+        self.key(pygame.K_RETURN)
+        self.assertEqual([p.name for p in game.players], ["Computer 1", "Bea", "Alice"])
+        self.assertEqual(game.roll_count, 0)
+        self.app.new_game()
+        self.app.start()
+        self.assertEqual(self.app.game.players[1].name, "Bea")
+
+    def test_escape_and_empty_names_change_nothing(self):
+        for finish in (pygame.K_ESCAPE, pygame.K_RETURN):
+            self.click((980, 255))
+            self.clear()
+            if finish == pygame.K_ESCAPE:
+                self.type("Zed")
+            self.key(finish)
+            self.assertEqual(self.app.names[0], "Alice")
+
+    def test_computers_cannot_be_renamed_and_wait_while_typing(self):
+        self.app.start()
+        self.app.draw()
+        self.click((100, 66 + 180 + 40))
+        self.assertIsNone(self.app.editing)
+        self.app.game.current = 2
+        self.click((100, 66 + 40))
+        self.app.computer_moves_at = 0
+        self.app.update()
+        self.assertEqual(self.app.game.roll_count, 0)
+        self.key(pygame.K_RETURN)
+        self.app.computer_moves_at = 0
+        self.app.update()
+        self.assertEqual(self.app.game.roll_count, 1)
+
+    def test_long_names_are_trimmed_to_fit(self):
+        self.assertEqual(self.app.fit_name("i" * 50), "i" * 13)
+        self.assertLess(len(self.app.fit_name("W" * 13)), 13)
+
+
+class SettingsTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "new folder" / "settings.json"
+
+    def change_everything(self):
+        app = App(settings_path=self.path)
+        app.names[0], app.names[1] = "Zoë", "Bea"
+        app.num_players, app.num_computers, app.style = 5, 2, "reckless"
+        app.rules.target, app.rules.opening_minimum = 500, 0
+        for rule in ("last_lick", "freight_trains", "sun_freight_trains", "keep_what_you_want",
+                     "keep_rolling", "seeding_turn"):
+            setattr(app.rules, rule, not getattr(app.rules, rule))
+        app.draw()
+        app.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_m))  # mutes and saves
+        return app.current_settings()
+
+    def test_everything_is_remembered(self):
+        saved = self.change_everything()
+        self.assertTrue(saved["muted"])
+        self.assertEqual(App(settings_path=self.path).current_settings(), saved)
+
+    def test_renaming_is_saved_straight_away(self):
+        app = App(settings_path=self.path)
+        app.start_editing(0)
+        app.edit_text = "Max"
+        app.finish_editing()
+        self.assertEqual(App(settings_path=self.path).names[0], "Max")
+
+    def test_command_line_names_win(self):
+        self.change_everything()
+        app = App(["Ann"], self.path)
+        self.assertEqual(app.names[:2], ["Ann", "Bea"])
+        self.assertEqual((app.num_players, app.num_computers), (5, 2))
+        app = App(["A", "B", "C", "D"], self.path)
+        self.assertEqual((app.num_players, app.num_computers), (5, 1))
+
+    def test_bad_files_are_ignored(self):
+        defaults = App().current_settings()
+        self.path.parent.mkdir()
+        bad = {"names": [5, "", None], "players": 99, "computers": "x", "style": [],
+               "muted": "yes", "rules": {"target": 7, "last_lick": 0, "nonsense": 1}}
+        for text in ("", "{oops", "[]", json.dumps(bad), '{"names": 3, "rules": 4}'):
+            self.path.write_text(text)
+            self.assertEqual(App(settings_path=self.path).current_settings(), defaults)
+
+    def test_nothing_is_written_without_a_path(self):
+        app = App()
+        app.save_settings()
+        self.assertIsNone(app.saved)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,11 +6,13 @@ Usage: python main.py [names of human players...]
 import math
 import random
 import sys
+from dataclasses import asdict
 
 import pygame
 
 import ai
 import art
+import settings
 import sound
 from engine import (BLACK_DIE, BLACK_FACES, MAX_PLAYERS, MIN_PLAYERS, NUM_DICE, WHITE_FACES,
                     Face, Game, Phase, Rules)
@@ -31,6 +33,7 @@ STYLES = ("mixed", *ai.PERSONALITIES)
 COMPUTER_DELAY = 1200  # milliseconds between computer moves, after any roll lands
 ROLL_TIME = 750  # milliseconds the dice tumble for
 BANNER_TIME = 1500
+NAME_LENGTH, NAME_WIDTH = 13, 135  # longest name, in letters and in pixels
 COMPUTER_VOLUME = 0.6  # the computer's turns are quieter than yours
 
 
@@ -75,7 +78,8 @@ class DieSprite:
 
 
 class App:
-    def __init__(self, names=()):
+    def __init__(self, names=(), settings_path=None):
+        """Settings are only remembered if `settings_path` is given."""
         sound.prepare()
         pygame.init()
         pygame.display.set_caption("Cosmic Wimpout")
@@ -89,11 +93,20 @@ class App:
         self.sparks = art.Sparks()
         self.sounds = sound.SoundBox()
 
-        self.names = list(names)[:MAX_PLAYERS]
-        self.num_players = max(MIN_PLAYERS, len(self.names))
-        self.num_computers = self.num_players - max(1, len(self.names))
+        # One name per seat; computers take the last seats
+        names = [n for n in (self.fit_name(n) for n in names) if n][:MAX_PLAYERS]
+        self.names = names + [f"Player {i + 1}" for i in range(len(names), MAX_PLAYERS)]
+        self.num_players = max(MIN_PLAYERS, len(names))
+        self.num_computers = self.num_players - max(1, len(names))
+        self.editing = None  # seat number whose name is being typed
+        self.edit_text = ""
         self.style = "mixed"  # computer personality
         self.rules = Rules()
+        self.settings_path = settings_path
+        self.saved = None  # settings as they were last written
+        if settings_path:
+            self.load_settings(given_names=len(names))
+        self.seats = {}  # seat number of each human in the game
         self.game = None  # None means the setup screen is showing
         self.buttons = []  # (rect, key, action), rebuilt every frame
         self.reset_effects()
@@ -105,6 +118,56 @@ class App:
         self.banner = None  # (text, color, start time)
         self.next_firework = 0
         self.computer_moves_at = 0
+
+    # Remembering settings
+
+    def current_settings(self):
+        return {
+            "names": list(self.names), "players": self.num_players,
+            "computers": self.num_computers, "style": self.style,
+            "muted": self.sounds.muted, "rules": asdict(self.rules),
+        }
+
+    def load_settings(self, given_names):
+        """Restore saved settings, skipping any that make no sense.
+
+        Names given on the command line win over saved ones.
+        """
+        data = settings.load(self.settings_path)
+
+        def whole(key, low, high):
+            value = data.get(key)
+            return value if type(value) is int and low <= value <= high else None
+
+        names = data.get("names")
+        for seat, name in enumerate(names[:MAX_PLAYERS] if isinstance(names, list) else []):
+            name = self.fit_name(name).strip() if isinstance(name, str) else ""
+            if name and seat >= given_names:
+                self.names[seat] = name
+
+        players = whole("players", MIN_PLAYERS, MAX_PLAYERS)
+        computers = whole("computers", 0, MAX_PLAYERS)
+        if players is not None and computers is not None:
+            # Everyone named on the command line needs a human seat
+            self.num_players = max(players, given_names)
+            self.num_computers = min(computers, self.num_players - given_names)
+
+        if data.get("style") in STYLES:
+            self.style = data["style"]
+        self.sounds.muted = data.get("muted") is True
+
+        rules = data.get("rules")
+        allowed = {"target": TARGETS, "opening_minimum": (0, 35)}
+        for key, default in asdict(self.rules).items():
+            value = rules.get(key) if isinstance(rules, dict) else None
+            if type(value) is type(default) and value in allowed.get(key, (True, False)):
+                setattr(self.rules, key, value)
+
+    def save_settings(self):
+        current = self.current_settings()
+        if self.settings_path and current != self.saved:
+            settings.save(self.settings_path, current)
+            self.saved = current
 
     # Drawing helpers
 
@@ -140,6 +203,71 @@ class App:
         self.text(label, rect.center, size, TEXT if enabled else DIM, anchor="center")
         if enabled:
             self.buttons.append((rect, key, action))
+
+    # Typing names
+
+    def fit_name(self, name):
+        """Trim a name to what fits on a score card."""
+        name = "".join(c for c in name if c.isprintable()).lstrip()[:NAME_LENGTH]
+        while self.font(28).size(name)[0] > NAME_WIDTH:
+            name = name[:-1]
+        return name
+
+    def start_editing(self, seat):
+        self.editing, self.edit_text = seat, self.names[seat]
+        pygame.key.start_text_input()
+        pygame.key.set_repeat(400, 40)  # so Backspace can be held down
+
+    def finish_editing(self, save=True):
+        seat, name = self.editing, self.edit_text.strip()
+        self.editing = None
+        pygame.key.stop_text_input()
+        pygame.key.set_repeat()
+        if save and name:  # an empty name keeps the old one
+            self.names[seat] = name
+            for player, player_seat in self.seats.items():
+                if self.game and player_seat == seat:
+                    self.game.rename(player, name)
+            self.save_settings()
+        self.wait_for_computer()
+
+    def edit(self, event):
+        """Handle an event while a name is being typed. True if it was used up."""
+        if event.type == pygame.TEXTINPUT:
+            self.edit_text = self.fit_name(self.edit_text + event.text)
+        elif event.type == pygame.KEYDOWN:
+            if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_TAB):
+                self.finish_editing()
+            elif event.key == pygame.K_ESCAPE:
+                self.finish_editing(save=False)
+            elif event.key == pygame.K_BACKSPACE:
+                self.edit_text = self.edit_text[:-1]
+        elif event.type == pygame.MOUSEBUTTONDOWN:
+            self.finish_editing()
+            return False  # the click may also be on a button
+        return True
+
+    def edit_label(self):
+        cursor = "|" if pygame.time.get_ticks() // 450 % 2 else " "
+        return self.edit_text + cursor
+
+    def draw_names(self):
+        """The list of players on the setup screen."""
+        self.panel((856, 188, 248, 432))
+        self.text("PLAYER NAMES", (980, 212), 26, GOLD, "center")
+        humans = self.num_players - self.num_computers
+        for seat in range(self.num_players):
+            rect = pygame.Rect(872, 236 + seat * 48, 216, 38)
+            if seat >= humans:
+                self.text(f"Computer {seat - humans + 1}", rect.center, 26, DIM, "center")
+            elif seat == self.editing:
+                self.panel(rect, (12, 10, 30, 255), GOLD)
+                self.text(self.edit_label(), (rect.x + 14, rect.centery), 28, anchor="midleft")
+            else:
+                self.button(self.names[seat], rect, lambda seat=seat: self.start_editing(seat))
+        if humans:
+            hint = "Enter saves, Esc cancels" if self.editing is not None else "Click to rename"
+            self.text(hint, (980, 596), 22, DIM, "center")
 
     # Setup screen
 
@@ -204,14 +332,15 @@ class App:
             y = 200 + i * 41
             self.text(label, (310, y + 17), anchor="midleft")
             self.button(str(value), (650, y, 160, 33), action)
+        self.draw_names()
         self.button("Start (Space)", (WIDTH // 2 - 120, 640, 240, 54), self.start, pygame.K_SPACE)
 
     def start(self):
         humans = self.num_players - self.num_computers
         names = self.names[:humans]
-        names += [f"Player {i + 1}" for i in range(len(names), humans)]
         names += [f"Computer {i + 1}" for i in range(self.num_computers)]
         self.game = Game(names, self.rules)
+        self.seats = {player: i for i, player in enumerate(self.game.players[:humans])}
         styles = [self.style]
         if self.style == "mixed":
             styles = random.sample(list(ai.PERSONALITIES), len(ai.PERSONALITIES))
@@ -310,7 +439,7 @@ class App:
             self.next_firework = now + 450
             spot = (random.randint(SIDEBAR + 60, WIDTH - 60), random.randint(60, 420))
             self.sparks.burst(spot, random.choice((GOLD, GOOD, TEXT, (170, 130, 255))), 36, 330)
-        if self.computer_turn and now >= self.computer_moves_at:
+        if self.computer_turn and self.editing is None and now >= self.computer_moves_at:
             self.act(lambda: ai.take_action(game))
 
     def rolling_die(self, index):
@@ -348,13 +477,25 @@ class App:
             if current or won:
                 self.panel(card, (92, 70, 190, 130), GOLD if won else (150, 125, 245))
             color = DIM if player.out else TEXT
-            self.text(player.name[:13], (card.x + 12, card.y + 12), 28, color)
+            seat = self.seats.get(player)  # None for computers
+            editing = seat is not None and seat == self.editing
+            hover = seat is not None and card.collidepoint(pygame.mouse.get_pos())
+            if editing:
+                self.panel((card.x + 5, card.y + 6, NAME_WIDTH + 20, 30), (12, 10, 30, 255), GOLD)
+            elif seat is not None:
+                self.buttons.append((card, None, lambda seat=seat: self.start_editing(seat)))
+            name = self.edit_label() if editing else player.name
+            self.text(name, (card.x + 12, card.y + 12), 28, color)
             score = int(self.shown_scores.get(player, 0))
             self.text(str(score), (card.right - 12, card.y + 9), 34, color, "topright")
             note = ("winner" if won else "out" if player.out else
                     "leader" if player is game.leader else
                     "" if player.on_board else "not on the board")
             note = ", ".join(filter(None, (player.computer, note)))
+            if editing:
+                note = "Enter saves, Esc cancels"
+            elif hover:
+                note = "click to rename"
             self.text(note, (card.x + 12, card.y + 38), 21, DIM)
             bar = pygame.Rect(card.x + 12, card.bottom - 17, card.width - 24, 7)
             pygame.draw.rect(self.canvas, (60, 55, 95), bar, border_radius=4)
@@ -472,6 +613,8 @@ class App:
         pygame.display.flip()
 
     def handle(self, event):
+        if self.editing is not None and self.edit(event):
+            return
         for rect, key, action in self.buttons:
             clicked = (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
                        and rect.collidepoint(event.pos))
@@ -480,6 +623,7 @@ class App:
                 if not self.game:
                     self.sounds.play("click")
                 action()
+                self.save_settings()
                 self.draw()  # refresh the buttons before the next event
                 return
 
@@ -489,6 +633,9 @@ class App:
             dt = min(0.05, self.clock.tick(60) / 1000)
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
+                    if self.editing is not None:
+                        self.finish_editing()
+                    self.save_settings()
                     pygame.quit()
                     return
                 self.handle(event)
@@ -497,4 +644,4 @@ class App:
 
 
 if __name__ == "__main__":
-    App(sys.argv[1:]).run()
+    App(sys.argv[1:], settings.default_path()).run()

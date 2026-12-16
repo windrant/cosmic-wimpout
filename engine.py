@@ -322,6 +322,11 @@ class Game:
         self._say(f"{player.name} banks {self.turn_points}, total {player.score}")
         self.next_turn(_banked=True)
 
+    def rename(self, player, name):
+        if name != player.name:
+            self._say(f"{player.name} is now called {name}")
+            player.name = name
+
     def next_turn(self, _banked=False):
         """End the turn. The UI calls this when the phase is TURN_OVER."""
         self._require(_banked or self.phase is Phase.TURN_OVER, "end the turn")
